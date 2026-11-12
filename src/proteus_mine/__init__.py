@@ -1,0 +1,77 @@
+"""proteusMine: Structure-first dark proteome catalytic triad screening & audit."""
+from __future__ import annotations
+
+from .audit import (
+    ConfoundAndFloorAudit,
+    TOSTAuditResult,
+    cliffs_delta,
+    clopper_pearson_interval,
+    clopper_pearson_one_sided_upper,
+    evaluate_plddt_confound_and_powered_floor,
+    fisher_exact_two_sided,
+    min_powered_sample_size,
+    run_tost_non_superiority,
+    two_proportion_z_test,
+    wilson_ci,
+)
+from .controls import (
+    DEFAULT_PROTEUS_SEED,
+    LOCKED_CONTROLS_MANIFEST,
+    PINNED_COMPOSITE_THRESHOLD,
+    POSITIVE_CLEFT_ANCHOR,
+    REFERENCE_ACTIVE_SITE_TEMPLATES,
+    compute_template_sha256,
+    verify_controls_manifest,
+)
+from .geometry import (
+    CleftExposureResult,
+    StructureModel,
+    TriadScoreResult,
+    generate_synthetic_hydrolase_ensemble,
+    kabsch_rmsd,
+    make_pcg64_rng,
+    parse_mmcif_string,
+    parse_pdb_string,
+    parse_structure_file,
+    s0_dereplicate_sequences,
+    score_catalytic_triad,
+    score_cleft_exposure,
+    write_minimal_pdb,
+)
+
+__version__ = "1.0.0"
+
+__all__ = [
+    "__version__",
+    "DEFAULT_PROTEUS_SEED",
+    "PINNED_COMPOSITE_THRESHOLD",
+    "LOCKED_CONTROLS_MANIFEST",
+    "REFERENCE_ACTIVE_SITE_TEMPLATES",
+    "POSITIVE_CLEFT_ANCHOR",
+    "compute_template_sha256",
+    "verify_controls_manifest",
+    "StructureModel",
+    "TriadScoreResult",
+    "CleftExposureResult",
+    "make_pcg64_rng",
+    "parse_pdb_string",
+    "parse_mmcif_string",
+    "parse_structure_file",
+    "write_minimal_pdb",
+    "s0_dereplicate_sequences",
+    "kabsch_rmsd",
+    "score_catalytic_triad",
+    "score_cleft_exposure",
+    "generate_synthetic_hydrolase_ensemble",
+    "TOSTAuditResult",
+    "ConfoundAndFloorAudit",
+    "wilson_ci",
+    "clopper_pearson_interval",
+    "clopper_pearson_one_sided_upper",
+    "fisher_exact_two_sided",
+    "two_proportion_z_test",
+    "cliffs_delta",
+    "min_powered_sample_size",
+    "run_tost_non_superiority",
+    "evaluate_plddt_confound_and_powered_floor",
+]

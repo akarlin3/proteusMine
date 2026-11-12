@@ -1,0 +1,77 @@
+[build-system]
+requires = ["hatchling>=1.18.0"]
+build-backend = "hatchling.build"
+
+[project]
+name = "proteus-mine"
+version = "1.0.0"
+description = "Structure-first dark-proteome catalytic triad screening, active-site cleft exposure gating, and TOST non-superiority statistical audit"
+readme = "README.md"
+requires-python = ">=3.10"
+license = {text = "MIT"}
+authors = [
+    {name = "Avery Karlin", email = "ak5232@columbia.edu"},
+]
+keywords = [
+    "dark-proteome",
+    "PETase",
+    "serine-hydrolase",
+    "catalytic-triad",
+    "oxyanion-hole",
+    "structural-bioinformatics",
+    "equivalence-testing",
+    "TOST",
+]
+classifiers = [
+    "Development Status :: 5 - Production/Stable",
+    "Intended Audience :: Science/Research",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Scientific/Engineering :: Bio-Informatics",
+    "Topic :: Scientific/Engineering :: Chemistry",
+    "Typing :: Typed",
+]
+dependencies = [
+    "numpy>=1.24",
+    "scipy>=1.10",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=7.4",
+    "build>=1.0",
+    "twine>=4.0",
+]
+
+[project.scripts]
+proteus-mine = "proteus_mine.cli:main"
+
+[project.urls]
+Homepage = "https://github.com/akarlin3/proteusMine"
+Repository = "https://github.com/akarlin3/proteusMine"
+Issues = "https://github.com/akarlin3/proteusMine/issues"
+Zenodo = "https://doi.org/10.5281/zenodo.20758580"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/proteus_mine"]
+artifacts = ["src/proteus_mine/py.typed"]
+
+[tool.hatch.build.targets.sdist]
+include = [
+    "/src",
+    "/src/proteus_mine/py.typed",
+    "/tests",
+    "/README.md",
+    "/LICENSE",
+    "/CITATION.cff",
+    "/pyproject.toml",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+addopts = "-q"

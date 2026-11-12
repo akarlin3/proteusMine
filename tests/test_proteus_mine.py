@@ -1,0 +1,251 @@
+"""Deterministic test suite for proteusMine (proteus-mine v1.0.0, seed=1729)."""
+from __future__ import annotations
+
+import json
+import math
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from proteus_mine import (
+    DEFAULT_PROTEUS_SEED,
+    LOCKED_CONTROLS_MANIFEST,
+    PINNED_COMPOSITE_THRESHOLD,
+    REFERENCE_ACTIVE_SITE_TEMPLATES,
+    __version__,
+    clopper_pearson_one_sided_upper,
+    evaluate_plddt_confound_and_powered_floor,
+    generate_synthetic_hydrolase_ensemble,
+    make_pcg64_rng,
+    min_powered_sample_size,
+    parse_mmcif_string,
+    parse_pdb_string,
+    parse_structure_file,
+    run_tost_non_superiority,
+    s0_dereplicate_sequences,
+    score_catalytic_triad,
+    score_cleft_exposure,
+    verify_controls_manifest,
+    write_minimal_pdb,
+)
+from proteus_mine.cli import main as cli_main
+
+
+def test_version_manifest_sha256_and_pcg64_seed_1729() -> None:
+    assert __version__ == "1.0.0"
+    assert DEFAULT_PROTEUS_SEED == 1729
+    assert math.isclose(PINNED_COMPOSITE_THRESHOLD, -1.1587, rel_tol=1e-9)
+
+    check = verify_controls_manifest()
+    assert check["valid"] is True
+    assert check["total_structures"] == 35
+    assert check["n_positives"] == 10
+    assert check["n_negatives"] == 24
+    assert check["n_traps"] == 1
+    assert LOCKED_CONTROLS_MANIFEST["zenodo_doi"] == "10.5281/zenodo.20758580"
+    assert set(REFERENCE_ACTIVE_SITE_TEMPLATES.keys()) == {"IsPETase_6EQE", "LCC_4EB0"}
+
+    rng1 = make_pcg64_rng(1729)
+    rng2 = make_pcg64_rng(1729)
+    assert isinstance(rng1.bit_generator, np.random.PCG64)
+    np.testing.assert_array_equal(rng1.normal(size=24), rng2.normal(size=24))
+
+
+def test_pdb_and_mmcif_parsers_and_s0_dereplication(tmp_path: Path) -> None:
+    ens = generate_synthetic_hydrolase_ensemble(seed=1729, n_positive_controls=2, n_negative_controls=2)
+    model = ens["positive_controls"][0]
+
+    pdb_text = write_minimal_pdb(model)
+    pdb_file = tmp_path / "pos_test.pdb"
+    pdb_file.write_text(pdb_text, encoding="utf-8")
+
+    parsed_pdb = parse_structure_file(pdb_file)
+    assert len(parsed_pdb.coords) == len(model.coords)
+    np.testing.assert_allclose(parsed_pdb.coords, model.coords, atol=2e-3)
+
+    # Construct equivalent minimal mmCIF and verify identical triad geometry recovery
+    cif_lines = [
+        "data_pos_test",
+        "loop_",
+        "_atom_site.group_PDB",
+        "_atom_site.id",
+        "_atom_site.label_atom_id",
+        "_atom_site.label_comp_id",
+        "_atom_site.label_asym_id",
+        "_atom_site.label_seq_id",
+        "_atom_site.Cartn_x",
+        "_atom_site.Cartn_y",
+        "_atom_site.Cartn_z",
+        "_atom_site.B_iso_or_equiv",
+        "_atom_site.pdbx_PDB_model_num",
+    ]
+    for i in range(len(model.res_id)):
+        cif_lines.append(
+            f"ATOM {i + 1} {model.atom_name[i]} {model.res_name[i]} {model.chain_id[i]} "
+            f"{int(model.res_id[i])} {model.coords[i, 0]:.3f} {model.coords[i, 1]:.3f} "
+            f"{model.coords[i, 2]:.3f} {float(model.b_factor[i]):.2f} 1"
+        )
+    cif_file = tmp_path / "pos_test.cif"
+    cif_file.write_text("\n".join(cif_lines) + "\n", encoding="utf-8")
+    parsed_cif = parse_mmcif_string(cif_file.read_text(encoding="utf-8"), model_id="pos_test")
+    np.testing.assert_allclose(parsed_cif.coords, model.coords, atol=2e-3)
+
+    seqs = [
+        ("seq_a", "MGSYTQTASGPATNSHVLVIGHSGGAMATYLAGQDPALRGHISVAPTDLGSWFAKLNPGQ"),
+        ("seq_a_dup", "MGSYTQTASGPATNSHVLVIGHSGGAMATYLAGQDPALRGHISVAPTDLGSWFAKLNPGQ"),
+        ("seq_divergent", "MKVLLIGYSGGALAAWLAERDPGLRGHVTIAATDLGNYFAKLNPGRSTVVQPLK"),
+    ]
+    derep = s0_dereplicate_sequences(seqs, min_seq_id=0.95)
+    assert len(derep) == 2
+
+
+def test_catalytic_triad_gating_and_positive_vs_negative_cleft_separation() -> None:
+    ens_a = generate_synthetic_hydrolase_ensemble(seed=1729)
+    ens_b = generate_synthetic_hydrolase_ensemble(seed=1729)
+    np.testing.assert_array_equal(
+        ens_a["positive_controls"][0].coords, ens_b["positive_controls"][0].coords
+    )
+
+    # 1. All positive PETase controls pass both S4 triad and S5 surface cleft gate
+    pos_scores: list[float] = []
+    for m in ens_a["positive_controls"]:
+        s4 = score_catalytic_triad(m)
+        assert s4.passes is True
+        assert s4.ser_res_id == 40 and s4.his_res_id == 68 and s4.acid_res_id == 56
+        assert s4.oxyanion_donor_count >= 2
+        assert s4.active_site_rmsd is not None and s4.active_site_rmsd < 1.0
+        s5 = score_cleft_exposure(m, s4.ser_res_id, chain_id=s4.chain_id)
+        assert s5.passes_cleft_gate is True
+        pos_scores.append(s5.composite_score)
+
+    # 2. All negative lid-buried serine hydrolases pass S4 triad (intact Ser-His-Asp)
+    #    but FAIL Stage S5 cleft exposure (< -1.1587)
+    neg_scores: list[float] = []
+    for m in ens_a["negative_controls"]:
+        s4 = score_catalytic_triad(m)
+        assert s4.passes is True
+        assert s4.ser_res_id is not None
+        s5 = score_cleft_exposure(m, s4.ser_res_id, chain_id=s4.chain_id)
+        assert s5.passes_cleft_gate is False
+        neg_scores.append(s5.composite_score)
+
+    assert min(pos_scores) > PINNED_COMPOSITE_THRESHOLD > max(neg_scores)
+
+    # 3. All S165A catalytic traps are rejected immediately at Stage S4
+    for m in ens_a["inactivated_traps"]:
+        s4 = score_catalytic_triad(m)
+        assert s4.passes is False
+        assert s4.triad_found is False
+
+
+def test_tost_non_superiority_empirical_and_stratified_math() -> None:
+    # Reproduce empirical Proteus revision benchmark: PET branch 96/294 (32.65%) vs
+    # enlarged random triad-bearing floor 105/209 (50.24%), plus <20% dark tail 0/22.
+    res = run_tost_non_superiority(
+        96,
+        294,
+        105,
+        209,
+        delta=0.10,
+        alpha=0.05,
+        strata={
+            "near_homologs_ge30": (44, 65),
+            "dark_tail_lt20": (0, 22),
+        },
+    )
+    assert math.isclose(res.rate_candidate, 96 / 294, rel_tol=1e-9)
+    assert math.isclose(res.rate_baseline, 105 / 209, rel_tol=1e-9)
+    assert res.p_upper_non_superiority < 1e-9
+    assert res.non_superior_established is True
+    assert res.depleted_below_delta is True
+    assert res.equivalent_within_delta is False
+    assert res.one_sided_95_upper_bound < -0.10
+
+    assert res.strata_results is not None
+    dark = res.strata_results["dark_tail_lt20"]
+    assert dark["rate"] == 0.0
+    assert dark["non_superior_established"] is True
+    assert math.isclose(
+        dark["clopper_pearson_95_upper"],
+        clopper_pearson_one_sided_upper(0, 22, alpha=0.05),
+        rel_tol=1e-9,
+    )
+    assert 0.12 < dark["clopper_pearson_95_upper"] < 0.13
+
+    # Verify strict two-sided TOST equivalence when candidate ~ baseline on large N
+    eq = run_tost_non_superiority(252, 500, 250, 500, delta=0.10, alpha=0.05)
+    assert eq.equivalent_within_delta is True
+    assert -0.10 < eq.ci90_difference[0] < eq.ci90_difference[1] < 0.10
+
+
+def test_plddt_confound_and_powered_floor_audit() -> None:
+    rng = make_pcg64_rng(1729)
+    div_recs = [
+        {
+            "plddt": float(rng.uniform(0.78, 0.92)),
+            "passes_cleft": False,
+            "composite_score": float(rng.uniform(-3.1, -1.5)),
+            "foldseek_bits": float(rng.uniform(110.0, 320.0)),
+            "n_residues": 260,
+        }
+        for _ in range(40)
+    ]
+    base_recs = [
+        {
+            "plddt": float(rng.uniform(0.80, 0.94)),
+            "passes_cleft": (i % 2 == 0),
+            "composite_score": float(rng.uniform(-0.8, 0.4) if i % 2 == 0 else rng.uniform(-2.8, -1.4)),
+            "foldseek_bits": float(rng.uniform(180.0, 480.0)),
+            "n_residues": 260,
+        }
+        for i in range(80)
+    ]
+    hom_recs = [
+        {
+            "plddt": float(rng.uniform(0.84, 0.96)),
+            "passes_cleft": (i % 4 != 0),
+            "composite_score": float(rng.uniform(-0.5, 0.8) if i % 4 != 0 else rng.uniform(-2.2, -1.3)),
+            "foldseek_bits": float(rng.uniform(1150.0, 1450.0)),
+            "n_residues": 260,
+        }
+        for i in range(40)
+    ]
+
+    audit = evaluate_plddt_confound_and_powered_floor(
+        div_recs, base_recs, hom_recs, delta=0.10, alpha=0.05, seed=1729
+    )
+    assert audit.matched_plddt_rescreen["matched_rate"] == 0.0
+    assert audit.matched_plddt_rescreen["depletion_persists_after_plddt_matching"] is True
+    assert audit.bits_per_residue_gradient["spearman_rho_bits_per_res"] > 0.35
+    assert audit.bits_per_residue_gradient["high_bits_tier_pass_rate"] > audit.bits_per_residue_gradient["low_bits_tier_pass_rate"]
+
+    n80 = min_powered_sample_size(0.50, delta=0.10, alpha=0.05, power=0.80)
+    assert 300 <= n80 <= 320
+    assert audit.powered_discovery_floor["min_n_power_80"] == n80
+
+
+def test_cli_demo_and_screen_pdb(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    demo_json = tmp_path / "demo_summary.json"
+    rc_demo = cli_main(["demo", "--seed", "1729", "--json-out", str(demo_json)])
+    assert rc_demo == 0
+    out_demo = capsys.readouterr().out
+    assert "proteus-mine v1.0.0" in out_demo
+    assert "10.5281/zenodo.20758580" in out_demo
+    summary = json.loads(demo_json.read_text(encoding="utf-8"))
+    assert summary["manifest_check"]["valid"] is True
+    assert summary["cohorts"]["positive_controls"]["n_s5_cleft"] == summary["cohorts"]["positive_controls"]["n_total"]
+    assert summary["cohorts"]["negative_controls"]["n_s5_cleft"] == 0
+    assert summary["cohorts"]["inactivated_traps"]["n_s4_triad"] == 0
+    assert summary["cohorts"]["dark_tail_lt20"]["n_s5_cleft"] == 0
+
+    # Test screen-pdb on a written positive control PDB
+    ens = generate_synthetic_hydrolase_ensemble(seed=1729, n_positive_controls=1, n_negative_controls=1)
+    pdb_pos = tmp_path / "candidate_petase.pdb"
+    pdb_pos.write_text(write_minimal_pdb(ens["positive_controls"][0]), encoding="utf-8")
+    rc_scr = cli_main(["screen-pdb", str(pdb_pos), "--json"])
+    assert rc_scr == 0
+    scr_payload = json.loads(capsys.readouterr().out)
+    assert scr_payload["s4_triad"]["passes"] is True
+    assert scr_payload["s5_cleft"]["passes_cleft_gate"] is True
+    assert scr_payload["petase_like_candidate"] is True

@@ -1,0 +1,40 @@
+cff-version: 1.2.0
+title: "proteusMine: Structure-First Dark Proteome Catalytic Triad Screening and Statistical Non-Superiority Audit"
+message: "If you use proteusMine in your research, please cite the software archive and the accompanying manuscript below."
+type: software
+authors:
+  - family-names: "Karlin"
+    given-names: "Avery"
+    email: "ak5232@columbia.edu"
+    orcid: "https://orcid.org/0000-0003-3848-6782"
+    affiliation: "AveryCorp Institute; Department of Applied Physics and Applied Mathematics, Columbia University; Department of Computer Science, University of Colorado Boulder"
+identifiers:
+  - type: doi
+    value: "10.5281/zenodo.20758580"
+    description: "Zenodo archive for the Proteus study and software"
+doi: "10.5281/zenodo.20758580"
+repository-code: "https://github.com/akarlin3/proteusMine"
+url: "https://github.com/akarlin3/proteusMine"
+license: MIT
+version: "1.0.0"
+date-released: "2026-11-12"
+keywords:
+  - PET hydrolase
+  - dark proteome
+  - catalytic triad
+  - oxyanion hole
+  - cleft exposure
+  - TOST equivalence
+  - reproducible benchmark
+preferred-citation:
+  type: article
+  authors:
+    - family-names: "Karlin"
+      given-names: "Avery"
+      email: "ak5232@columbia.edu"
+      orcid: "https://orcid.org/0000-0003-3848-6782"
+      affiliation: "AveryCorp Institute; Department of Applied Physics and Applied Mathematics, Columbia University; Department of Computer Science, University of Colorado Boulder"
+  title: "Structure-first mining of the metagenomic dark proteome finds serine hydrolases but does not extend PET-hydrolase discovery beyond sequence homology"
+  journal: "GigaScience"
+  year: 2026
+  doi: "10.5281/zenodo.20758580"
