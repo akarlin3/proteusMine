@@ -494,3 +494,212 @@ def evaluate_plddt_confound_and_powered_floor(
         bits_per_residue_gradient=bits_gradient,
         powered_discovery_floor=powered_floor,
     )
+
+
+# --------------------------------------------------------------------------- #
+# Standardized AveryCorp Ecosystem Diagnostic Contract (AuditReport)
+# --------------------------------------------------------------------------- #
+import json  # noqa: E402
+from typing import Literal  # noqa: E402
+
+SUITE_I_NAME: Literal["Suite I: Clinical Quantitative-MRI Trust Spine"] = (
+    "Suite I: Clinical Quantitative-MRI Trust Spine"
+)
+SUITE_II_NAME: Literal["Suite II: Scientific Identifiability & Null-Audit Suite"] = (
+    "Suite II: Scientific Identifiability & Null-Audit Suite"
+)
+SuiteLiteral = Literal[
+    "Suite I: Clinical Quantitative-MRI Trust Spine",
+    "Suite II: Scientific Identifiability & Null-Audit Suite",
+]
+StatusLiteral = Literal["PASS", "WARN", "HALT"]
+
+
+def _to_builtin(val: Any) -> float | int | str | bool:
+    if isinstance(val, (bool, np.bool_)):
+        return bool(val)
+    if isinstance(val, (int, np.integer)):
+        return int(val)
+    if isinstance(val, (float, np.floating)):
+        return float(val)
+    return str(val)
+
+
+@dataclass(frozen=True)
+class AuditReport:
+    """Standardized AveryCorp scientific identifiability and diagnostic audit report."""
+
+    package: str
+    version: str
+    suite: SuiteLiteral
+    stage_role: str
+    status: StatusLiteral
+    verdict: str
+    metrics: dict[str, float | int | str | bool]
+    thresholds: dict[str, float | int | str]
+    seed: int
+
+    def to_dict(self) -> dict[str, Any]:
+        """Serialize the audit report to a JSON-compatible Python dictionary."""
+        return {
+            "package": str(self.package),
+            "version": str(self.version),
+            "suite": str(self.suite),
+            "stage_role": str(self.stage_role),
+            "status": str(self.status),
+            "verdict": str(self.verdict),
+            "metrics": {str(k): _to_builtin(v) for k, v in self.metrics.items()},
+            "thresholds": {str(k): _to_builtin(v) for k, v in self.thresholds.items()},
+            "seed": int(self.seed),
+        }
+
+    def to_json(self, indent: int = 2) -> str:
+        """Serialize the audit report to a formatted JSON string."""
+        return json.dumps(self.to_dict(), indent=indent)
+
+    def summary_line(self) -> str:
+        """Return a concise one-line human-readable status summary."""
+        return (
+            f"[{self.status}] {self.package} v{self.version} "
+            f"({self.suite} | {self.stage_role}) -> {self.verdict}"
+        )
+
+
+def run_audit(
+    seed: int = 42,
+    *,
+    delta: float = 0.10,
+    alpha: float = 0.05,
+    threshold: float = PINNED_COMPOSITE_THRESHOLD,
+) -> AuditReport:
+    """Run the Suite II SHA-256 control, pLDDT stratification, and TOST non-superiority audit."""
+    from . import __version__
+    from .controls import verify_controls_manifest
+    from .geometry import (
+        generate_synthetic_hydrolase_ensemble,
+        score_catalytic_triad,
+        score_cleft_exposure,
+    )
+
+    manifest_check = verify_controls_manifest()
+    controls_valid = bool(manifest_check["valid"])
+    ensemble = generate_synthetic_hydrolase_ensemble(seed=int(seed))
+
+    def _screen_models(models: Sequence[Any]) -> dict[str, Any]:
+        s4_pass = 0
+        s5_pass = 0
+        recs: list[dict[str, Any]] = []
+        for m in models:
+            triad = score_catalytic_triad(m)
+            if triad.passes and triad.ser_res_id is not None:
+                s4_pass += 1
+                cleft = score_cleft_exposure(
+                    m, triad.ser_res_id, chain_id=triad.chain_id, threshold=threshold
+                )
+                if cleft.passes_cleft_gate:
+                    s5_pass += 1
+                n_ca = int((m.atom_name == "CA").sum()) or 84
+                recs.append(
+                    {
+                        "plddt": m.mean_plddt,
+                        "passes_cleft": cleft.passes_cleft_gate,
+                        "composite_score": cleft.composite_score,
+                        "foldseek_bits": m.foldseek_bits or 0.0,
+                        "n_residues": n_ca,
+                        "bits_per_residue": (m.foldseek_bits or 0.0) / n_ca,
+                    }
+                )
+        return {
+            "n_total": len(models),
+            "n_s4": s4_pass,
+            "n_s5": s5_pass,
+            "rate": (s5_pass / s4_pass) if s4_pass > 0 else 0.0,
+            "records": recs,
+        }
+
+    pos = _screen_models(ensemble["positive_controls"])
+    neg = _screen_models(ensemble["negative_controls"])
+    traps = _screen_models(ensemble["inactivated_traps"])
+    hom = _screen_models(ensemble["near_homologs_ge30"])
+    dark = _screen_models(ensemble["dark_tail_lt20"])
+    floor = _screen_models(ensemble["random_floor"])
+
+    pooled_k = int(hom["n_s5"] + dark["n_s5"])
+    pooled_n = int(hom["n_s4"] + dark["n_s4"])
+    tost = run_tost_non_superiority(
+        pooled_k,
+        pooled_n,
+        int(floor["n_s5"]),
+        int(floor["n_s4"]),
+        delta=float(delta),
+        alpha=float(alpha),
+        strata={
+            "near_homologs_ge30": (int(hom["n_s5"]), int(hom["n_s4"])),
+            "dark_tail_lt20": (int(dark["n_s5"]), int(dark["n_s4"])),
+        },
+    )
+    confound = evaluate_plddt_confound_and_powered_floor(
+        dark["records"],
+        floor["records"],
+        hom["records"],
+        delta=float(delta),
+        alpha=float(alpha),
+        seed=int(seed),
+    )
+
+    dark_tost_p = float(
+        tost.strata_results["dark_tail_lt20"]["p_upper_non_superiority"]
+        if tost.strata_results and "dark_tail_lt20" in tost.strata_results
+        else tost.p_upper_non_superiority
+    )
+    pos_neg_ok = (pos["rate"] >= 0.85) and (neg["rate"] <= 0.15) and (traps["n_s4"] == 0)
+    tost_ok = bool(tost.non_superior_established) and (dark_tost_p <= float(alpha))
+
+    if controls_valid and pos_neg_ok and tost_ok:
+        status: StatusLiteral = "PASS"
+        verdict = (
+            f"TOST_NON_SUPERIORITY_CONFIRMED: SHA-256 controls locked ({manifest_check['total_structures']}), "
+            f"positive recall = {pos['rate']:.2f}, pooled TOST non-superiority p = "
+            f"{tost.p_upper_non_superiority:.3e} (dark-tail p = {dark_tost_p:.3e})."
+        )
+    elif controls_valid and pos_neg_ok:
+        status = "WARN"
+        verdict = (
+            f"TOST_INCONCLUSIVE: Controls valid, but pooled non-superiority p = "
+            f"{tost.p_upper_non_superiority:.4f} exceeds alpha = {alpha:.2f}."
+        )
+    else:
+        status = "HALT"
+        verdict = (
+            f"CONTROL_INTEGRITY_FAILURE: SHA-256 valid = {controls_valid}, "
+            f"pos/neg separation = {pos_neg_ok}."
+        )
+
+    return AuditReport(
+        package="proteus-mine",
+        version=__version__,
+        suite=SUITE_II_NAME,
+        stage_role="Suite II: Catalytic Triad Geometry Screening, pLDDT Stratification & TOST Non-Superiority Gate",
+        status=status,
+        verdict=verdict,
+        metrics={
+            "controls_sha256_valid": controls_valid,
+            "positive_control_cleft_rate": round(float(pos["rate"]), 6),
+            "negative_control_cleft_rate": round(float(neg["rate"]), 6),
+            "inactivated_trap_s4_passes": int(traps["n_s4"]),
+            "near_homolog_cleft_rate": round(float(hom["rate"]), 6),
+            "dark_tail_cleft_rate": round(float(dark["rate"]), 6),
+            "tost_pooled_p_non_superiority": round(float(tost.p_upper_non_superiority), 8),
+            "tost_dark_tail_p_non_superiority": round(dark_tost_p, 8),
+            "plddt_cliffs_delta_dark_vs_floor": round(
+                float(confound.plddt_divergent_vs_baseline["cliffs_delta"]), 6
+            ),
+            "min_powered_sample_size_80pct": int(confound.powered_discovery_floor["min_n_power_80"]),
+        },
+        thresholds={
+            "tost_margin_delta": float(delta),
+            "tost_alpha": float(alpha),
+            "pinned_composite_threshold": float(threshold),
+        },
+        seed=int(seed),
+    )

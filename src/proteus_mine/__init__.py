@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from .audit import (
+    AuditReport,
     ConfoundAndFloorAudit,
     TOSTAuditResult,
     cliffs_delta,
@@ -10,6 +11,7 @@ from .audit import (
     evaluate_plddt_confound_and_powered_floor,
     fisher_exact_two_sided,
     min_powered_sample_size,
+    run_audit,
     run_tost_non_superiority,
     two_proportion_z_test,
     wilson_ci,
@@ -43,6 +45,8 @@ __version__ = "1.0.0"
 
 __all__ = [
     "__version__",
+    "AuditReport",
+    "run_audit",
     "DEFAULT_PROTEUS_SEED",
     "PINNED_COMPOSITE_THRESHOLD",
     "LOCKED_CONTROLS_MANIFEST",

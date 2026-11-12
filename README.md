@@ -12,6 +12,19 @@ All stochastic ensemble generators and `pLDDT` confound subsamplers use `numpy.r
 
 ---
 
+## AveryCorp Scientific Suites Architecture
+
+`proteusMine` is a core pillar of **Suite II** in the **AveryCorp Open Scientific Software Ecosystem**, sharing a standardized `AuditReport` diagnostic schema (`proteus-mine audit --json` / `run_audit()`) across two non-overlapping suites:
+
+- **Suite I: Clinical Quantitative-MRI Trust Spine (`Diagnose -> Calibrate -> Benchmark`)**
+  - [`sextantIVIM`](https://github.com/akarlin3/sextantIVIM) (Stage 1: Identifiability & Railing Gate) -> [`conformalIVIM`](https://github.com/akarlin3/conformalIVIM) (Stage 2: Conformal UQ & Drift Gate) -> [`IVIMBench`](https://github.com/akarlin3/IVIMBench) (Stage 3: DRO Phantoms & Closed-Loop RT Benchmark).
+- **Suite II: Scientific Identifiability & Null-Audit Suite**
+  - [`weakSINDY`](https://github.com/akarlin3/weakSINDY): Weak-form fractional PDE/ODE identifiability & ensemble inclusion gate ·
+  - [`chimeraAnneal`](https://github.com/akarlin3/chimeraAnneal): Absorbing collapse vs. transient graze separation & finite-size hazard gate ·
+  - **[`proteusMine`](https://github.com/akarlin3/proteusMine) (*This Package*)**: Catalytic triad geometry screening, `pLDDT` stratification & TOST non-superiority gate.
+
+---
+
 ## Core Architecture
 
 1. **Minimal 3D Coordinate Parsing & Seeded Ensembles (`proteus_mine.geometry`)**
