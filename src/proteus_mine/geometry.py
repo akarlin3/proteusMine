@@ -179,6 +179,8 @@ def parse_pdb_string(pdb_text: str, *, model_id: str = "pdb_model") -> Structure
             bf = float(line[60:66].strip()) if len(line) >= 66 and line[60:66].strip() else 0.85
         except ValueError:
             continue
+        if not (math.isfinite(x) and math.isfinite(y) and math.isfinite(z) and math.isfinite(bf)):
+            continue
         atom_names.append(aname)
         res_names.append(rname)
         chain_ids.append(chain)
@@ -204,6 +206,36 @@ def parse_pdb_string(pdb_text: str, *, model_id: str = "pdb_model") -> Structure
     )
 
 
+def _tokenize_cif_line(line: str) -> list[str]:
+    """Tokenize a single mmCIF data row while treating internal primes (e.g. O5') literally."""
+    tokens: list[str] = []
+    i = 0
+    n = len(line)
+    while i < n:
+        while i < n and line[i].isspace():
+            i += 1
+        if i >= n:
+            break
+        ch = line[i]
+        if ch in ("'", '"'):
+            quote = ch
+            i += 1
+            start = i
+            while i < n:
+                if line[i] == quote and (i + 1 == n or line[i + 1].isspace()):
+                    break
+                i += 1
+            tokens.append(line[start:i])
+            if i < n and line[i] == quote:
+                i += 1
+        else:
+            start = i
+            while i < n and not line[i].isspace():
+                i += 1
+            tokens.append(line[start:i])
+    return tokens
+
+
 def parse_mmcif_string(cif_text: str, *, model_id: str = "mmcif_model") -> StructureModel:
     """Parse Model 1 standard amino-acid `_atom_site` records from minimal mmCIF text."""
     lines = [ln.strip() for ln in cif_text.splitlines() if ln.strip() and not ln.strip().startswith("#")]
@@ -226,7 +258,7 @@ def parse_mmcif_string(cif_text: str, *, model_id: str = "mmcif_model") -> Struc
             if any(c.startswith("_atom_site.") for c in cols):
                 col_idx = {c.split(".", 1)[1]: k for k, c in enumerate(cols) if "." in c}
                 while i < n and not lines[i].startswith(("_", "loop_", "data_")):
-                    tokens = shlex.split(lines[i])
+                    tokens = _tokenize_cif_line(lines[i])
                     i += 1
                     if len(tokens) < len(cols):
                         continue
@@ -257,6 +289,8 @@ def parse_mmcif_string(cif_text: str, *, model_id: str = "mmcif_model") -> Struc
                             else 0.85
                         )
                     except (KeyError, ValueError):
+                        continue
+                    if not (math.isfinite(x) and math.isfinite(y) and math.isfinite(z) and math.isfinite(bf)):
                         continue
                     atom_names.append(aname)
                     res_names.append(rname)
@@ -352,8 +386,16 @@ def s0_dereplicate_sequences(
 # ---------------------------------------------------------------------------
 def kabsch_rmsd(mobile: np.ndarray, target: np.ndarray) -> float:
     """Compute optimal rigid-body Kabsch SVD RMSD (Angstrom) between `(K, 3)` point sets."""
-    p = np.asarray(mobile, dtype=np.float64) - np.mean(mobile, axis=0)
-    q = np.asarray(target, dtype=np.float64) - np.mean(target, axis=0)
+    m = np.asarray(mobile, dtype=np.float64)
+    t = np.asarray(target, dtype=np.float64)
+    if m.ndim != 2 or t.ndim != 2 or m.shape != t.shape or m.shape[1] != 3 or m.shape[0] == 0:
+        raise ValueError(
+            f"kabsch_rmsd requires non-empty matching (K, 3) arrays; got {m.shape} and {t.shape}."
+        )
+    if not (np.all(np.isfinite(m)) and np.all(np.isfinite(t))):
+        raise ValueError("kabsch_rmsd received non-finite coordinates.")
+    p = m - np.mean(m, axis=0)
+    q = t - np.mean(t, axis=0)
     h = p.T @ q
     u, _s, vt = np.linalg.svd(h)
     det = float(np.linalg.det(u @ vt))
@@ -705,6 +747,8 @@ def score_cleft_exposure(
     ca_mask = anames == "CA"
     ca_coords = coords[ca_mask]
     ca_rids = rids[ca_mask]
+    if len(ca_coords) == 0:
+        raise ValueError(f"No CA atoms found in model {model.model_id!r}.")
     centroid = np.mean(ca_coords, axis=0)
     d_ca = np.linalg.norm(ca_coords - centroid, axis=1)
     rg = max(float(np.sqrt(np.mean(d_ca * d_ca))), 1e-6)
