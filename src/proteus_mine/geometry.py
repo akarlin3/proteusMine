@@ -8,6 +8,7 @@ peripherality + electrostatics/hydrophobicity cleft gating (``score_cleft_exposu
 """
 from __future__ import annotations
 
+import difflib
 import math
 import os
 import shlex
@@ -360,25 +361,28 @@ def s0_dereplicate_sequences(
     kmer_size: int = 4,
 ) -> list[tuple[str, str]]:
     """Collapse near-identical sequences at ``>= min_seq_id`` without homology gating."""
-    representatives: list[tuple[str, str, set[str]]] = []
+    del kmer_size  # retained for backwards-compatible signature
+    representatives: list[tuple[str, str]] = []
     for seq_id, seq in sorted(sequences, key=lambda item: (-len(item[1]), item[0])):
         s = seq.strip().upper()
-        kmers = {s[i : i + kmer_size] for i in range(max(1, len(s) - kmer_size + 1))}
         redundant = False
-        for _rep_id, rep_s, rep_kmers in representatives:
-            if min(len(s), len(rep_s)) / max(len(s), len(rep_s), 1) < 0.85:
+        for _rep_id, rep_s in representatives:
+            if s == rep_s:
+                redundant = True
+                break
+            if not s or not rep_s:
                 continue
-            if len(s) == len(rep_s):
-                ident = sum(a == b for a, b in zip(s, rep_s)) / max(len(s), 1)
-            else:
-                union = len(kmers | rep_kmers)
-                ident = len(kmers & rep_kmers) / max(union, 1)
-            if ident >= min_seq_id:
+            matcher = difflib.SequenceMatcher(None, s, rep_s, autojunk=False)
+            if matcher.real_quick_ratio() < min_seq_id:
+                continue
+            if matcher.quick_ratio() < min_seq_id:
+                continue
+            if matcher.ratio() >= min_seq_id:
                 redundant = True
                 break
         if not redundant:
-            representatives.append((seq_id, s, kmers))
-    return [(rid, rs) for rid, rs, _ in representatives]
+            representatives.append((seq_id, s))
+    return representatives
 
 
 # ---------------------------------------------------------------------------
