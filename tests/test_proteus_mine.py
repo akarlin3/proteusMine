@@ -99,6 +99,24 @@ def test_pdb_and_mmcif_parsers_and_s0_dereplication(tmp_path: Path) -> None:
     derep = s0_dereplicate_sequences(seqs, min_seq_id=0.95)
     assert len(derep) == 2
 
+    # Single-residue terminal deletion + mutation and 1-aa frame shift collapse cleanly
+    base = "MGSYTQTASGPATNSHVLVIGHSGGAMATYLAGQDPALRGHISVAPTDLGSWFAKLNPGQ"
+    indel_seqs = [
+        ("orig", base),
+        ("del1_mut1", base[1:20] + "W" + base[21:]),
+        ("shift1", base[1:] + "K"),
+    ]
+    assert len(s0_dereplicate_sequences(indel_seqs, min_seq_id=0.95)) == 1
+
+    # 4 substitutions (93.3% identity) remain distinct at min_seq_id=0.95
+    four_mut = "WWWW" + base[4:]
+    assert len(s0_dereplicate_sequences([("orig", base), ("four_mut", four_mut)], min_seq_id=0.95)) == 2
+
+    # Long sequence (>=200 aa) must not suffer difflib autojunk dropping common residues
+    long_base = (base * 4)[:240]
+    long_shift = long_base[1:] + "K"
+    assert len(s0_dereplicate_sequences([("long_a", long_base), ("long_shift", long_shift)], min_seq_id=0.95)) == 1
+
 
 def test_catalytic_triad_gating_and_positive_vs_negative_cleft_separation() -> None:
     ens_a = generate_synthetic_hydrolase_ensemble(seed=1729)
