@@ -733,6 +733,11 @@ def score_cleft_exposure(
     ch_mask = np.ones(len(model.res_id), dtype=bool)
     if chain_id is not None:
         ch_mask = model.chain_id == chain_id
+    else:
+        og_all = np.nonzero((model.res_id == ser_res_id) & (model.atom_name == "OG"))[0]
+        if len(og_all) == 0:
+            raise ValueError(f"Catalytic SER {ser_res_id} OG atom not found in model {model.model_id!r}.")
+        ch_mask = model.chain_id == model.chain_id[int(og_all[0])]
     coords = model.coords[ch_mask]
     anames = model.atom_name[ch_mask]
     rnames = model.res_name[ch_mask]

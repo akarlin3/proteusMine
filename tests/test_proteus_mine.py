@@ -249,3 +249,28 @@ def test_cli_demo_and_screen_pdb(tmp_path: Path, capsys: pytest.CaptureFixture[s
     assert scr_payload["s4_triad"]["passes"] is True
     assert scr_payload["s5_cleft"]["passes_cleft_gate"] is True
     assert scr_payload["petase_like_candidate"] is True
+
+
+def test_score_cleft_exposure_default_chain_homodimer() -> None:
+    from proteus_mine.geometry import StructureModel
+
+    ens = generate_synthetic_hydrolase_ensemble(seed=1729, n_positive_controls=1, n_negative_controls=0)
+    chain_a = ens["positive_controls"][0]
+    n_atoms = len(chain_a.res_id)
+    coords_b = chain_a.coords + np.array([40.0, 0.0, 0.0])
+    dimer = StructureModel(
+        model_id="homodimer_test",
+        coords=np.vstack([chain_a.coords, coords_b]),
+        atom_name=np.concatenate([chain_a.atom_name, chain_a.atom_name]),
+        res_name=np.concatenate([chain_a.res_name, chain_a.res_name]),
+        res_id=np.concatenate([chain_a.res_id, chain_a.res_id]),
+        chain_id=np.concatenate([np.full(n_atoms, "A"), np.full(n_atoms, "B")]),
+        b_factor=np.concatenate([chain_a.b_factor, chain_a.b_factor]),
+    )
+    res_none = score_cleft_exposure(dimer, ser_res_id=40, chain_id=None)
+    res_a = score_cleft_exposure(dimer, ser_res_id=40, chain_id="A")
+    assert res_none.aromatic_clamp_count == res_a.aromatic_clamp_count
+    assert res_none.exposure_percentile == res_a.exposure_percentile
+    assert res_none.cleft_depth == res_a.cleft_depth
+    assert res_none.composite_score == res_a.composite_score
+
