@@ -274,3 +274,49 @@ def test_score_cleft_exposure_default_chain_homodimer() -> None:
     assert res_none.cleft_depth == res_a.cleft_depth
     assert res_none.composite_score == res_a.composite_score
 
+
+def test_hydrogen_element_inference_and_pdb_column_widths() -> None:
+    """Verify issue #10: digit-prefixed hydrogens infer H and write_minimal_pdb preserves columns."""
+    from proteus_mine.geometry import StructureModel, _atom_shrake_rupley_sasa
+
+    coords = np.array([[0.0, 0.0, 0.0], [2.9, 0.0, 0.0]], dtype=np.float64)
+    sasa_h = _atom_shrake_rupley_sasa(0, coords, np.asarray(["OG", "H"]))
+    sasa_1hb = _atom_shrake_rupley_sasa(0, coords, np.asarray(["OG", "1HB"]))
+    sasa_c = _atom_shrake_rupley_sasa(0, coords, np.asarray(["OG", "CB"]))
+    assert math.isclose(sasa_1hb, sasa_h, rel_tol=1e-12)
+    assert sasa_1hb > sasa_c
+
+    large_model = StructureModel(
+        model_id="col_test",
+        coords=np.array([[1.234, 5.678, 9.012], [2.0, 3.0, 4.0]], dtype=np.float64),
+        atom_name=np.asarray(["1HB", "2HG"], dtype="<U4"),
+        res_name=np.asarray(["SER", "SER"], dtype="<U3"),
+        res_id=np.asarray([10000, 10001], dtype=np.int64),
+        chain_id=np.asarray(["A", "A"], dtype="<U2"),
+        b_factor=np.asarray([0.85, 0.85], dtype=np.float64),
+    )
+    atom_lines = [ln for ln in write_minimal_pdb(large_model).splitlines() if ln.startswith("ATOM")]
+    assert len(atom_lines) == 2
+    assert atom_lines[0][22:26] == "   0"
+    assert atom_lines[0][30:38].strip() == "1.234"
+    assert atom_lines[0][76:78] == " H"
+    assert atom_lines[1][22:26] == "   1"
+    assert atom_lines[1][76:78] == " H"
+
+    # Verify atom serial wraps cleanly past 99999 without shifting coordinates
+    n_big = 100000
+    big_coords = np.zeros((n_big, 3), dtype=np.float64)
+    big_coords[-1] = [1.5, 2.5, 3.5]
+    big_model = StructureModel(
+        model_id="serial_wrap",
+        coords=big_coords,
+        atom_name=np.full(n_big, "CA", dtype="<U4"),
+        res_name=np.full(n_big, "ALA", dtype="<U3"),
+        res_id=np.full(n_big, 1, dtype=np.int64),
+        chain_id=np.full(n_big, "A", dtype="<U2"),
+        b_factor=np.full(n_big, 0.5, dtype=np.float64),
+    )
+    last_atom = [ln for ln in write_minimal_pdb(big_model).splitlines() if ln.startswith("ATOM")][-1]
+    assert last_atom[6:11] == "    1"
+    assert last_atom[30:38].strip() == "1.500"
+

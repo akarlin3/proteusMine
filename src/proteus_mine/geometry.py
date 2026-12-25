@@ -330,6 +330,12 @@ def parse_structure_file(path: str | os.PathLike[str]) -> StructureModel:
     return parse_pdb_string(text, model_id=stem)
 
 
+def _infer_element_symbol(atom_name: str) -> str:
+    """Infer a 1-character element symbol from a PDB atom name (handling digit-prefixed hydrogens)."""
+    stripped = atom_name.strip().lstrip("0123456789")
+    return stripped[:1].upper() or "C"
+
+
 def write_minimal_pdb(model: StructureModel) -> str:
     """Serialize a ``StructureModel`` into standard fixed-column PDB text."""
     lines = [f"HEADER    PROTEUS-MINE SYNTHETIC OR PARSED MODEL  {model.model_id}"]
@@ -338,13 +344,17 @@ def write_minimal_pdb(model: StructureModel) -> str:
         aname_fmt = f" {aname:<3s}" if len(aname) < 4 else f"{aname:4s}"
         rname = str(model.res_name[idx])
         chain = (str(model.chain_id[idx]) or "A")[0]
+        serial = (idx % 99999) + 1
         rid = int(model.res_id[idx])
+        if rid < -999:
+            raise ValueError(f"Residue ID {rid} cannot fit in 4-column PDB resSeq field.")
+        rid_pdb = rid % 10000 if rid > 9999 else rid
         x, y, z = model.coords[idx]
         bf = float(model.b_factor[idx])
-        elem = aname[0]
+        elem = _infer_element_symbol(aname)
         lines.append(
-            f"ATOM  {idx + 1:5d} {aname_fmt} {rname:>3s} {chain:1s}{rid:4d}    "
-            f"{x:8.3f}{y:8.3f}{z:8.3f}  1.00{bf:6.2f}           {elem:>2s}"
+            f"ATOM  {serial:5d} {aname_fmt} {rname:>3s} {chain:1s}{rid_pdb:4d}    "
+            f"{x:8.3f}{y:8.3f}{z:8.3f}  1.00{bf:6.2f}          {elem:>2s}"
         )
     lines.append("END")
     return "\n".join(lines) + "\n"
@@ -698,7 +708,7 @@ def _atom_shrake_rupley_sasa(
     probe_radius: float = 1.4,
 ) -> float:
     center = coords[atom_idx]
-    elem = str(atom_names[atom_idx])[0]
+    elem = _infer_element_symbol(str(atom_names[atom_idx]))
     r_i = VDW_RADII.get(elem, 1.70) + probe_radius
     pts = center + r_i * _UNIT_SPHERE_96
 
@@ -709,7 +719,10 @@ def _atom_shrake_rupley_sasa(
 
     nbr_coords = coords[nbr_idx]
     nbr_radii = np.asarray(
-        [VDW_RADII.get(str(atom_names[j])[0], 1.70) + probe_radius for j in nbr_idx],
+        [
+            VDW_RADII.get(_infer_element_symbol(str(atom_names[j])), 1.70) + probe_radius
+            for j in nbr_idx
+        ],
         dtype=np.float64,
     )
     # Test which sphere points are outside all neighbor spheres
