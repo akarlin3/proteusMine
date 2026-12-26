@@ -13,10 +13,21 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from typing import Any
 
 PINNED_COMPOSITE_THRESHOLD: float = -1.1587
 DEFAULT_PROTEUS_SEED: int = 1729
+
+_SHA256_HEX_RE = re.compile(r"^[0-9a-fA-F]{64}$")
+
+EXPECTED_TEMPLATE_DIGESTS: dict[str, str] = {
+    "IsPETase_6EQE": "4b8b60ebac3b1a8660095fcddb60cd05eb62e539685c9c026a35be617613b6c9",
+    "LCC_4EB0": "0936eea92dc2397bcbbdb0de7cb32c3beb49b0208095fa5c8564b102dc873226",
+}
+EXPECTED_MANIFEST_SHA256: str = (
+    "c86e57880931f2fa79bf9656af821af543c138e63e43d2c10aa65f4c5e31be12"
+)
 
 # Canonical active-site 3D coordinates (Angstrom, centered at Ser OG = (0, 0, 0))
 # reproducing the crystallographic H-bond distances (Ser OG..His NE2 = 2.944 A in
@@ -481,16 +492,7 @@ LOCKED_CONTROLS_MANIFEST: dict[str, Any] = {
     ],
 }
 
-# Compute top-level manifest SHA-256 lock over the structures + template_digests
-_MANIFEST_BODY = {
-    "zenodo_doi": LOCKED_CONTROLS_MANIFEST["zenodo_doi"],
-    "pinned_threshold": LOCKED_CONTROLS_MANIFEST["pinned_threshold"],
-    "template_digests": LOCKED_CONTROLS_MANIFEST["template_digests"],
-    "structures": LOCKED_CONTROLS_MANIFEST["structures"],
-}
-LOCKED_CONTROLS_MANIFEST["manifest_sha256"] = hashlib.sha256(
-    json.dumps(_MANIFEST_BODY, sort_keys=True, separators=(",", ":")).encode("utf-8")
-).hexdigest()
+LOCKED_CONTROLS_MANIFEST["manifest_sha256"] = EXPECTED_MANIFEST_SHA256
 
 
 # Positive-anchor normalization parameters for pure-NumPy cleft composite scoring
@@ -512,20 +514,35 @@ def verify_controls_manifest() -> dict[str, Any]:
     traps = [s for s in structures if s["role"] == "trap"]
 
     all_hashes_valid = all(
-        isinstance(s.get("pdb_sha256"), str) and len(s["pdb_sha256"]) == 64 for s in structures
+        isinstance(s.get("pdb_sha256"), str) and bool(_SHA256_HEX_RE.fullmatch(s["pdb_sha256"]))
+        for s in structures
     )
-    templates_valid = True
-    for key, expected_digest in LOCKED_CONTROLS_MANIFEST["template_digests"].items():
-        tpl = {k: v for k, v in REFERENCE_ACTIVE_SITE_TEMPLATES[key].items() if k != "template_sha256"}
-        if compute_template_sha256(tpl) != expected_digest:
-            templates_valid = False
+    manifest_digests = LOCKED_CONTROLS_MANIFEST["template_digests"]
+    templates_valid = (
+        set(manifest_digests.keys()) == set(EXPECTED_TEMPLATE_DIGESTS.keys())
+        and set(REFERENCE_ACTIVE_SITE_TEMPLATES.keys()) == set(EXPECTED_TEMPLATE_DIGESTS.keys())
+    )
+    if templates_valid:
+        for key, pinned_digest in EXPECTED_TEMPLATE_DIGESTS.items():
+            raw_entry = REFERENCE_ACTIVE_SITE_TEMPLATES.get(key)
+            if raw_entry is None:
+                templates_valid = False
+                break
+            tpl = {k: v for k, v in raw_entry.items() if k != "template_sha256"}
+            if (
+                manifest_digests.get(key) != pinned_digest
+                or raw_entry.get("template_sha256") != pinned_digest
+                or compute_template_sha256(tpl) != pinned_digest
+            ):
+                templates_valid = False
+                break
 
     recomputed_manifest_sha = hashlib.sha256(
         json.dumps(
             {
                 "zenodo_doi": LOCKED_CONTROLS_MANIFEST["zenodo_doi"],
                 "pinned_threshold": LOCKED_CONTROLS_MANIFEST["pinned_threshold"],
-                "template_digests": LOCKED_CONTROLS_MANIFEST["template_digests"],
+                "template_digests": manifest_digests,
                 "structures": structures,
             },
             sort_keys=True,
@@ -540,7 +557,8 @@ def verify_controls_manifest() -> dict[str, Any]:
         and len(traps) == 1
         and all_hashes_valid
         and templates_valid
-        and recomputed_manifest_sha == LOCKED_CONTROLS_MANIFEST["manifest_sha256"]
+        and LOCKED_CONTROLS_MANIFEST["manifest_sha256"] == EXPECTED_MANIFEST_SHA256
+        and recomputed_manifest_sha == EXPECTED_MANIFEST_SHA256
     )
     return {
         "valid": ok,

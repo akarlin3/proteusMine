@@ -320,3 +320,49 @@ def test_hydrogen_element_inference_and_pdb_column_widths() -> None:
     assert last_atom[6:11] == "    1"
     assert last_atom[30:38].strip() == "1.500"
 
+
+def test_verify_controls_manifest_detects_drift_and_non_hex_hashes(monkeypatch) -> None:
+    import copy
+    import hashlib
+
+    from proteus_mine import controls as ctrl
+
+    def _recompute_sha(manifest: dict) -> str:
+        body = {
+            "zenodo_doi": manifest["zenodo_doi"],
+            "pinned_threshold": manifest["pinned_threshold"],
+            "template_digests": manifest["template_digests"],
+            "structures": manifest["structures"],
+        }
+        return hashlib.sha256(
+            json.dumps(body, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        ).hexdigest()
+
+    # 1. Threshold drift fails even if manifest_sha256 is rewritten to match
+    m_drift = copy.deepcopy(LOCKED_CONTROLS_MANIFEST)
+    m_drift["pinned_threshold"] = -999.0
+    m_drift["manifest_sha256"] = _recompute_sha(m_drift)
+    monkeypatch.setattr(ctrl, "LOCKED_CONTROLS_MANIFEST", m_drift)
+    assert verify_controls_manifest()["valid"] is False
+
+    # 2. Non-hex 64-character pdb_sha256 fails even if manifest_sha256 matches
+    m_bad_hex = copy.deepcopy(LOCKED_CONTROLS_MANIFEST)
+    m_bad_hex["structures"][0]["pdb_sha256"] = "Z" * 64
+    m_bad_hex["manifest_sha256"] = _recompute_sha(m_bad_hex)
+    monkeypatch.setattr(ctrl, "LOCKED_CONTROLS_MANIFEST", m_bad_hex)
+    assert verify_controls_manifest()["valid"] is False
+
+    # 3. Template coordinate tampering fails even if template_sha256 and manifest_sha256 match
+    t_drift = copy.deepcopy(REFERENCE_ACTIVE_SITE_TEMPLATES)
+    t_drift["IsPETase_6EQE"]["atoms"]["SER_OG"] = [1.0, 0.0, 0.0]
+    raw = {k: v for k, v in t_drift["IsPETase_6EQE"].items() if k != "template_sha256"}
+    new_digest = ctrl.compute_template_sha256(raw)
+    t_drift["IsPETase_6EQE"]["template_sha256"] = new_digest
+    m_tpl = copy.deepcopy(LOCKED_CONTROLS_MANIFEST)
+    m_tpl["template_digests"]["IsPETase_6EQE"] = new_digest
+    m_tpl["manifest_sha256"] = _recompute_sha(m_tpl)
+    monkeypatch.setattr(ctrl, "REFERENCE_ACTIVE_SITE_TEMPLATES", t_drift)
+    monkeypatch.setattr(ctrl, "LOCKED_CONTROLS_MANIFEST", m_tpl)
+    assert verify_controls_manifest()["valid"] is False
+
+
