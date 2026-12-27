@@ -400,3 +400,31 @@ def test_plddt_matching_excludes_low_confidence_and_enforces_caliper() -> None:
     assert res_ov["n_matched"] >= 4
     assert res_ov["matched_rate"] == 0.0
     assert res_ov["depletion_persists_after_plddt_matching"] is True
+
+
+def test_oxyanion_hole_excludes_proline_backbone_n() -> None:
+    """Verify issue #9: PRO cyclic backbone N lacks an amide NH proton and cannot donate."""
+    ens = generate_synthetic_hydrolase_ensemble(seed=1729, n_positive_controls=1, n_negative_controls=0)
+    pos = ens["positive_controls"][0]
+    assert score_catalytic_triad(pos).passes is True
+
+    res_name_pro = pos.res_name.copy()
+    for i, rid in enumerate(pos.res_id):
+        if int(rid) not in {40, 56, 68}:
+            res_name_pro[i] = "PRO"
+    from proteus_mine.geometry import StructureModel
+
+    pos_pro = StructureModel(
+        model_id="pro_oxyanion_test",
+        coords=pos.coords,
+        atom_name=pos.atom_name,
+        res_name=res_name_pro,
+        res_id=pos.res_id,
+        chain_id=pos.chain_id,
+        b_factor=pos.b_factor,
+        ins_code=pos.ins_code,
+    )
+    res = score_catalytic_triad(pos_pro)
+    assert res.oxyanion_donor_count == 0
+    assert res.passes is False
+

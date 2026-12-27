@@ -555,7 +555,7 @@ def score_catalytic_triad(
     donors_by_chain: dict[str, list[tuple[int, str, np.ndarray]]] = {}
 
     for (chain, rid, icode), (rname, amap) in residues.items():
-        if "N" in amap:
+        if "N" in amap and rname != "PRO":
             donors_by_chain.setdefault(chain, []).append((rid, icode, amap["N"]))
         if rname == "SER" and "OG" in amap:
             sers.append((chain, rid, icode, amap))
