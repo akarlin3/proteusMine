@@ -66,7 +66,13 @@ def _cmd_demo(args: argparse.Namespace) -> int:
         from .audit import run_audit
 
         report = run_audit(seed=int(args.seed), threshold=float(args.threshold))
-        print(report.to_json())
+        payload = report.to_json()
+        print(payload)
+        if getattr(args, "json_out", ""):
+            with open(args.json_out, "w", encoding="utf-8") as fh:
+                fh.write(payload)
+                if not payload.endswith("\n"):
+                    fh.write("\n")
         return 0 if report.status != "HALT" else 1
 
     seed = int(args.seed)
@@ -181,7 +187,7 @@ def _cmd_demo(args: argparse.Namespace) -> int:
         with open(args.json_out, "w", encoding="utf-8") as fh:
             json.dump(payload, fh, indent=2)
             fh.write("\n")
-    return 0
+    return 0 if manifest_check["valid"] else 1
 
 
 def _cmd_audit(args: argparse.Namespace) -> int:

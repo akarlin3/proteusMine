@@ -49,3 +49,28 @@ def test_cli_audit_and_demo_json(capsys) -> None:
     assert rc_demo == 0
     out_demo = json.loads(capsys.readouterr().out)
     assert set(out_demo.keys()) == REQUIRED_AUDIT_KEYS
+
+
+def test_cli_demo_json_honours_json_out(tmp_path, capsys) -> None:
+    out_path = tmp_path / "out.json"
+    rc = main(["demo", "--seed", "42", "--json", "--json-out", str(out_path)])
+    assert rc == 0
+    stdout_payload = json.loads(capsys.readouterr().out)
+    assert out_path.exists()
+    assert json.loads(out_path.read_text(encoding="utf-8")) == stdout_payload
+
+
+def test_cli_demo_text_fails_on_invalid_manifest(monkeypatch, capsys) -> None:
+    import proteus_mine.cli as cli
+
+    real_check = cli.verify_controls_manifest
+
+    def invalid_check():
+        result = dict(real_check())
+        result["valid"] = False
+        return result
+
+    monkeypatch.setattr(cli, "verify_controls_manifest", invalid_check)
+    rc = main(["demo", "--seed", "42"])
+    assert rc == 1
+    assert "valid=False" in capsys.readouterr().out
