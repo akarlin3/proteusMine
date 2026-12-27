@@ -11,7 +11,7 @@ from __future__ import annotations
 import math
 import os
 import shlex
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Sequence
 
@@ -130,6 +130,11 @@ class StructureModel:
     seq_identity: float | None = None
     foldseek_bits: float | None = None
     sequence: str = ""
+    ins_code: np.ndarray = field(default_factory=lambda: np.empty(0, dtype="<U4"))
+
+    def __post_init__(self) -> None:
+        if self.ins_code.size == 0 and len(self.res_id) > 0:
+            object.__setattr__(self, "ins_code", np.full(len(self.res_id), "", dtype="<U4"))
 
     @property
     def mean_plddt(self) -> float:
@@ -148,6 +153,7 @@ def parse_pdb_string(pdb_text: str, *, model_id: str = "pdb_model") -> Structure
     res_names: list[str] = []
     chain_ids: list[str] = []
     res_ids: list[int] = []
+    ins_codes: list[str] = []
     coords: list[tuple[float, float, float]] = []
     bfacs: list[float] = []
 
@@ -171,6 +177,7 @@ def parse_pdb_string(pdb_text: str, *, model_id: str = "pdb_model") -> Structure
             continue
         aname = line[12:16].strip().upper()
         chain = (line[21].strip() if len(line) > 21 else "") or "A"
+        icode = line[26].strip() if len(line) > 26 else ""
         try:
             rid = int(line[22:26].strip())
             x = float(line[30:38].strip())
@@ -185,6 +192,7 @@ def parse_pdb_string(pdb_text: str, *, model_id: str = "pdb_model") -> Structure
         res_names.append(rname)
         chain_ids.append(chain)
         res_ids.append(rid)
+        ins_codes.append(icode)
         coords.append((x, y, z))
         bfacs.append(bf)
 
@@ -203,6 +211,7 @@ def parse_pdb_string(pdb_text: str, *, model_id: str = "pdb_model") -> Structure
         res_id=np.asarray(res_ids, dtype=np.int64),
         coords=np.asarray(coords, dtype=np.float64),
         b_factor=bf_arr,
+        ins_code=np.asarray(ins_codes, dtype="<U4"),
     )
 
 
@@ -243,6 +252,7 @@ def parse_mmcif_string(cif_text: str, *, model_id: str = "mmcif_model") -> Struc
     res_names: list[str] = []
     chain_ids: list[str] = []
     res_ids: list[int] = []
+    ins_codes: list[str] = []
     coords: list[tuple[float, float, float]] = []
     bfacs: list[float] = []
 
@@ -280,6 +290,12 @@ def parse_mmcif_string(cif_text: str, *, model_id: str = "mmcif_model") -> Struc
                         aname = tokens[col_idx[aname_key]].upper()
                         chain = tokens[col_idx[chain_key]] or "A"
                         rid = int(tokens[col_idx[seq_key]])
+                        icode_raw = (
+                            tokens[col_idx["pdbx_PDB_ins_code"]].strip()
+                            if "pdbx_PDB_ins_code" in col_idx
+                            else ""
+                        )
+                        icode = "" if icode_raw in (".", "?") else icode_raw
                         x = float(tokens[col_idx["Cartn_x"]])
                         y = float(tokens[col_idx["Cartn_y"]])
                         z = float(tokens[col_idx["Cartn_z"]])
@@ -296,6 +312,7 @@ def parse_mmcif_string(cif_text: str, *, model_id: str = "mmcif_model") -> Struc
                     res_names.append(rname)
                     chain_ids.append(chain)
                     res_ids.append(rid)
+                    ins_codes.append(icode)
                     coords.append((x, y, z))
                     bfacs.append(bf)
                 break
@@ -317,6 +334,7 @@ def parse_mmcif_string(cif_text: str, *, model_id: str = "mmcif_model") -> Struc
         res_id=np.asarray(res_ids, dtype=np.int64),
         coords=np.asarray(coords, dtype=np.float64),
         b_factor=bf_arr,
+        ins_code=np.asarray(ins_codes, dtype="<U4"),
     )
 
 
@@ -349,11 +367,12 @@ def write_minimal_pdb(model: StructureModel) -> str:
         if rid < -999:
             raise ValueError(f"Residue ID {rid} cannot fit in 4-column PDB resSeq field.")
         rid_pdb = rid % 10000 if rid > 9999 else rid
+        icode = (str(model.ins_code[idx])[:1] if idx < len(model.ins_code) else "") or " "
         x, y, z = model.coords[idx]
         bf = float(model.b_factor[idx])
         elem = _infer_element_symbol(aname)
         lines.append(
-            f"ATOM  {serial:5d} {aname_fmt} {rname:>3s} {chain:1s}{rid_pdb:4d}    "
+            f"ATOM  {serial:5d} {aname_fmt} {rname:>3s} {chain:1s}{rid_pdb:4d}{icode:1s}   "
             f"{x:8.3f}{y:8.3f}{z:8.3f}  1.00{bf:6.2f}          {elem:>2s}"
         )
     lines.append("END")
@@ -457,6 +476,9 @@ def _scan_oxyanion_hole(
     *,
     ser_res_id: int,
     his_res_id: int,
+    donor_ins_codes: np.ndarray | None = None,
+    ser_ins_code: str = "",
+    his_ins_code: str = "",
     probe_min: float = 2.5,
     probe_max: float = 3.5,
     donor_cutoff: float = 3.6,
@@ -467,7 +489,12 @@ def _scan_oxyanion_hole(
     if norm < 1e-9 or len(donor_coords) == 0:
         return False, 0, None, None
     away = away / norm
-    valid_mask = (donor_res_ids != ser_res_id) & (donor_res_ids != his_res_id)
+    if donor_ins_codes is None:
+        valid_mask = (donor_res_ids != ser_res_id) & (donor_res_ids != his_res_id)
+    else:
+        is_ser = (donor_res_ids == ser_res_id) & (donor_ins_codes == ser_ins_code)
+        is_his = (donor_res_ids == his_res_id) & (donor_ins_codes == his_ins_code)
+        valid_mask = ~(is_ser | is_his)
     if not np.any(valid_mask):
         return False, 0, None, None
     d_coords = donor_coords[valid_mask]
@@ -511,32 +538,33 @@ def score_catalytic_triad(
     """Stage S4: Score Ser-His-Asp/Glu catalytic triad distances, angles, oxyanion
     hole convergence, and Kabsch RMSD against locked PETase reference templates.
     """
-    # Group residues by (chain_id, res_id)
-    residues: dict[tuple[str, int], tuple[str, dict[str, np.ndarray]]] = {}
+    # Group residues by (chain_id, res_id, ins_code)
+    residues: dict[tuple[str, int, str], tuple[str, dict[str, np.ndarray]]] = {}
     for idx in range(len(model.res_id)):
-        key = (str(model.chain_id[idx]), int(model.res_id[idx]))
+        icode = str(model.ins_code[idx]) if idx < len(model.ins_code) else ""
+        key = (str(model.chain_id[idx]), int(model.res_id[idx]), icode)
         aname = str(model.atom_name[idx])
         rname = str(model.res_name[idx])
         if key not in residues:
             residues[key] = (rname, {})
         residues[key][1][aname] = model.coords[idx]
 
-    sers: list[tuple[str, int, dict[str, np.ndarray]]] = []
-    hiss: list[tuple[str, int, dict[str, np.ndarray]]] = []
-    acids: list[tuple[str, int, str, dict[str, np.ndarray]]] = []
-    donors_by_chain: dict[str, list[tuple[int, np.ndarray]]] = {}
+    sers: list[tuple[str, int, str, dict[str, np.ndarray]]] = []
+    hiss: list[tuple[str, int, str, dict[str, np.ndarray]]] = []
+    acids: list[tuple[str, int, str, str, dict[str, np.ndarray]]] = []
+    donors_by_chain: dict[str, list[tuple[int, str, np.ndarray]]] = {}
 
-    for (chain, rid), (rname, amap) in residues.items():
+    for (chain, rid, icode), (rname, amap) in residues.items():
         if "N" in amap:
-            donors_by_chain.setdefault(chain, []).append((rid, amap["N"]))
+            donors_by_chain.setdefault(chain, []).append((rid, icode, amap["N"]))
         if rname == "SER" and "OG" in amap:
-            sers.append((chain, rid, amap))
+            sers.append((chain, rid, icode, amap))
         elif rname == "HIS" and "NE2" in amap and "ND1" in amap:
-            hiss.append((chain, rid, amap))
+            hiss.append((chain, rid, icode, amap))
         elif rname in ACID_OXYGENS:
             ox_names = ACID_OXYGENS[rname]
             if any(o in amap for o in ox_names):
-                acids.append((chain, rid, rname, amap))
+                acids.append((chain, rid, icode, rname, amap))
 
     ref_6_sets: dict[str, np.ndarray] = {}
     for tpl_name, tpl in REFERENCE_ACTIVE_SITE_TEMPLATES.items():
@@ -554,20 +582,21 @@ def score_catalytic_triad(
         )
 
     candidates: list[dict[str, Any]] = []
-    for chain, s_rid, s_map in sers:
+    for chain, s_rid, s_icode, s_map in sers:
         og = s_map["OG"]
         s_ca = s_map.get("CA", og + np.array([-1.42, -0.45, 0.28]))
         s_cb = s_map.get("CB", og + np.array([-0.42, -0.98, 0.94]))
         ch_donors = donors_by_chain.get(chain, [])
         d_rids = np.asarray([d[0] for d in ch_donors], dtype=np.int64)
+        d_icodes = np.asarray([d[1] for d in ch_donors], dtype="<U4")
         d_xyz = (
-            np.asarray([d[1] for d in ch_donors], dtype=np.float64)
+            np.asarray([d[2] for d in ch_donors], dtype=np.float64)
             if ch_donors
             else np.zeros((0, 3), dtype=np.float64)
         )
 
-        for h_chain, h_rid, h_map in hiss:
-            if h_chain != chain or h_rid == s_rid:
+        for h_chain, h_rid, h_icode, h_map in hiss:
+            if h_chain != chain or (h_rid, h_icode) == (s_rid, s_icode):
                 continue
             ne2 = h_map["NE2"]
             nd1 = h_map["ND1"]
@@ -576,8 +605,8 @@ def score_catalytic_triad(
                 continue
 
             best_acid: tuple[int, str, np.ndarray, float] | None = None
-            for a_chain, a_rid, a_rname, a_map in acids:
-                if a_chain != chain or a_rid in (s_rid, h_rid):
+            for a_chain, a_rid, a_icode, a_rname, a_map in acids:
+                if a_chain != chain or (a_rid, a_icode) in ((s_rid, s_icode), (h_rid, h_icode)):
                     continue
                 for oname in ACID_OXYGENS[a_rname]:
                     if oname in a_map:
@@ -601,6 +630,9 @@ def score_catalytic_triad(
                 d_xyz,
                 ser_res_id=s_rid,
                 his_res_id=h_rid,
+                donor_ins_codes=d_icodes,
+                ser_ins_code=s_icode,
+                his_ins_code=h_icode,
                 donor_cutoff=oxyanion_cutoff,
                 min_donors=oxyanion_min_donors,
             )
@@ -737,17 +769,22 @@ def score_cleft_exposure(
     ser_res_id: int,
     *,
     chain_id: str | None = None,
+    ser_ins_code: str | None = None,
     threshold: float = PINNED_COMPOSITE_THRESHOLD,
 ) -> CleftExposureResult:
     """Stage S5: Compute active-site Shrake-Rupley SASA, scale-invariant Ser
     peripherality, steric lid-burial depth, shell electrostatics/hydrophobicity,
     and control-anchored composite cleft score.
     """
+    all_icodes = model.ins_code if len(model.ins_code) == len(model.res_id) else np.full(len(model.res_id), "", dtype="<U4")
     ch_mask = np.ones(len(model.res_id), dtype=bool)
     if chain_id is not None:
         ch_mask = model.chain_id == chain_id
     else:
-        og_all = np.nonzero((model.res_id == ser_res_id) & (model.atom_name == "OG"))[0]
+        og_cond = (model.res_id == ser_res_id) & (model.atom_name == "OG")
+        if ser_ins_code is not None:
+            og_cond &= all_icodes == ser_ins_code
+        og_all = np.nonzero(og_cond)[0]
         if len(og_all) == 0:
             raise ValueError(f"Catalytic SER {ser_res_id} OG atom not found in model {model.model_id!r}.")
         ch_mask = model.chain_id == model.chain_id[int(og_all[0])]
@@ -755,16 +792,22 @@ def score_cleft_exposure(
     anames = model.atom_name[ch_mask]
     rnames = model.res_name[ch_mask]
     rids = model.res_id[ch_mask]
+    icodes = all_icodes[ch_mask]
 
-    og_matches = np.nonzero((rids == ser_res_id) & (anames == "OG"))[0]
+    og_sel = (rids == ser_res_id) & (anames == "OG")
+    if ser_ins_code is not None:
+        og_sel &= icodes == ser_ins_code
+    og_matches = np.nonzero(og_sel)[0]
     if len(og_matches) == 0:
         raise ValueError(f"Catalytic SER {ser_res_id} OG atom not found in model {model.model_id!r}.")
     og_idx = int(og_matches[0])
+    ser_ic = str(icodes[og_idx])
     og = coords[og_idx]
 
     ca_mask = anames == "CA"
     ca_coords = coords[ca_mask]
     ca_rids = rids[ca_mask]
+    ca_icodes = icodes[ca_mask]
     if len(ca_coords) == 0:
         raise ValueError(f"No CA atoms found in model {model.model_id!r}.")
     centroid = np.mean(ca_coords, axis=0)
@@ -772,7 +815,7 @@ def score_cleft_exposure(
     rg = max(float(np.sqrt(np.mean(d_ca * d_ca))), 1e-6)
     d_og = float(np.linalg.norm(og - centroid))
 
-    ser_ca_idx = np.nonzero(ca_rids == ser_res_id)[0]
+    ser_ca_idx = np.nonzero((ca_rids == ser_res_id) & (ca_icodes == ser_ic))[0]
     d_ser_ca = float(np.linalg.norm(ca_coords[ser_ca_idx[0]] - centroid)) if len(ser_ca_idx) > 0 else d_og
     exposure_pct = float(np.mean(d_ca < d_ser_ca))
     exposure_rgn = d_og / rg
@@ -784,7 +827,7 @@ def score_cleft_exposure(
     out_norm = float(np.linalg.norm(outward))
     outward = outward / out_norm if out_norm > 1e-9 else np.array([1.0, 0.0, 0.0])
     hemi_rays = _UNIT_SPHERE_96[(_UNIT_SPHERE_96 @ outward) >= 0.15]
-    non_ser = coords[rids != ser_res_id]
+    non_ser = coords[(rids != ser_res_id) | (icodes != ser_ic)]
     rel = non_ser - og
     rel_d = np.linalg.norm(rel, axis=1)
     cap_mask = (rel_d >= 3.8) & (rel_d <= 11.5)
@@ -815,9 +858,11 @@ def score_cleft_exposure(
 
     # Aromatic sidechain centroids in [4.5, 10.0] A clamping shell
     arom_count = 0
-    unique_rids = np.unique(rids)
-    for rid in unique_rids:
-        rmask = rids == rid
+    unique_res_keys: list[tuple[int, str]] = list(
+        dict.fromkeys((int(rids[k]), str(icodes[k])) for k in range(len(rids)))
+    )
+    for rid, ic in unique_res_keys:
+        rmask = (rids == rid) & (icodes == ic)
         rn = str(rnames[rmask][0])
         if rn not in ("TRP", "TYR", "PHE"):
             continue
