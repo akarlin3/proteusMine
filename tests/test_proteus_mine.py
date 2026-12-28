@@ -428,3 +428,38 @@ def test_oxyanion_hole_excludes_proline_backbone_n() -> None:
     assert res.oxyanion_donor_count == 0
     assert res.passes is False
 
+
+def test_triad_search_skips_failing_closer_bystander_acid() -> None:
+    """Verify issue #8: closer failing bystander Asp/Glu oxygen must not shadow intact triad."""
+    from proteus_mine.geometry import StructureModel, _bond_angle_deg
+
+    ens = generate_synthetic_hydrolase_ensemble(seed=1729, n_positive_controls=1, n_negative_controls=0)
+    pos = ens["positive_controls"][0]
+    baseline = score_catalytic_triad(pos)
+    assert baseline.passes is True
+    assert baseline.ser_res_id == 40 and baseline.his_res_id == 68 and baseline.acid_res_id == 56
+    assert baseline.his_nd1_acid_dist is not None
+
+    ser_og = pos.coords[(pos.res_id == 40) & (pos.atom_name == "OG")][0]
+    his_ne2 = pos.coords[(pos.res_id == 68) & (pos.atom_name == "NE2")][0]
+    his_nd1 = pos.coords[(pos.res_id == 68) & (pos.atom_name == "ND1")][0]
+    # Place bystander ASP 99 OD1 strictly closer to HIS 68 ND1 than ASP 56 with acute relay angle
+    bystander_od1 = his_nd1 + 0.45 * (ser_og - his_nd1)
+    assert float(np.linalg.norm(his_nd1 - bystander_od1)) < baseline.his_nd1_acid_dist
+    assert _bond_angle_deg(ser_og, his_ne2, bystander_od1) < 95.0
+
+    aug = StructureModel(
+        model_id="bystander_acid_test",
+        coords=np.vstack([pos.coords, bystander_od1[None, :]]),
+        atom_name=np.concatenate([pos.atom_name, np.array(["OD1"], dtype=pos.atom_name.dtype)]),
+        res_name=np.concatenate([pos.res_name, np.array(["ASP"], dtype=pos.res_name.dtype)]),
+        res_id=np.concatenate([pos.res_id, np.array([99], dtype=pos.res_id.dtype)]),
+        chain_id=np.concatenate([pos.chain_id, np.array([pos.chain_id[0]], dtype=pos.chain_id.dtype)]),
+        b_factor=np.concatenate([pos.b_factor, np.array([0.90], dtype=pos.b_factor.dtype)]),
+        ins_code=np.concatenate([pos.ins_code, np.array([""], dtype=pos.ins_code.dtype)]),
+    )
+    res = score_catalytic_triad(aug)
+    assert res.passes is True
+    assert res.acid_res_id == 56
+
+
