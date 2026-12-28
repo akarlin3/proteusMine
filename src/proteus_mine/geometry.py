@@ -604,25 +604,19 @@ def score_catalytic_triad(
             if d_sh > ser_his_max:
                 continue
 
-            best_acid: tuple[int, str, np.ndarray, float] | None = None
+            acid_hits: list[tuple[int, str, np.ndarray, float]] = []
             for a_chain, a_rid, a_icode, a_rname, a_map in acids:
                 if a_chain != chain or (a_rid, a_icode) in ((s_rid, s_icode), (h_rid, h_icode)):
                     continue
                 for oname in ACID_OXYGENS[a_rname]:
                     if oname in a_map:
                         d_ha = float(np.linalg.norm(nd1 - a_map[oname]))
-                        if d_ha <= his_acid_max and (best_acid is None or d_ha < best_acid[3]):
-                            best_acid = (a_rid, a_rname, a_map[oname], d_ha)
-            if best_acid is None:
+                        if d_ha <= his_acid_max:
+                            acid_hits.append((a_rid, a_rname, a_map[oname], d_ha))
+            if not acid_hits:
                 continue
 
-            a_rid, a_rname, a_ox, d_ha = best_acid
             ang_cb_og_ne2 = _bond_angle_deg(s_cb, og, ne2)
-            ang_relay = _bond_angle_deg(og, ne2, a_ox)
-            angles_ok = (ang_cb_og_ne2 >= min_cb_og_ne2_angle_deg) and (
-                ang_relay >= min_relay_angle_deg
-            )
-
             hole_ok, donor_cnt, ox_min_d, _ = _scan_oxyanion_hole(
                 og,
                 ne2,
@@ -637,34 +631,45 @@ def score_catalytic_triad(
                 min_donors=oxyanion_min_donors,
             )
 
-            cand_6 = np.vstack([s_ca, s_cb, og, ne2, nd1, a_ox])
-            best_rmsd = math.inf
-            best_tpl = None
-            for tpl_name, target_6 in ref_6_sets.items():
-                rmsd_val = kabsch_rmsd(cand_6, target_6)
-                if rmsd_val < best_rmsd:
-                    best_rmsd = rmsd_val
-                    best_tpl = tpl_name
+            best_pair_cand: dict[str, Any] | None = None
+            best_pair_key: tuple[bool, float] | None = None
+            for a_rid, a_rname, a_ox, d_ha in acid_hits:
+                ang_relay = _bond_angle_deg(og, ne2, a_ox)
+                angles_ok = (ang_cb_og_ne2 >= min_cb_og_ne2_angle_deg) and (
+                    ang_relay >= min_relay_angle_deg
+                )
 
-            passes = bool(angles_ok and hole_ok and best_rmsd <= max_template_rmsd)
-            candidates.append(
-                {
-                    "passes": passes,
-                    "chain_id": chain,
-                    "ser_res_id": s_rid,
-                    "his_res_id": h_rid,
-                    "acid_res_id": a_rid,
-                    "acid_res_name": a_rname,
-                    "d_sh": d_sh,
-                    "d_ha": d_ha,
-                    "ang_cb": ang_cb_og_ne2,
-                    "ang_relay": ang_relay,
-                    "donor_cnt": donor_cnt,
-                    "ox_min_d": ox_min_d,
-                    "rmsd": best_rmsd,
-                    "best_tpl": best_tpl,
-                }
-            )
+                cand_6 = np.vstack([s_ca, s_cb, og, ne2, nd1, a_ox])
+                best_rmsd = math.inf
+                best_tpl = None
+                for tpl_name, target_6 in ref_6_sets.items():
+                    rmsd_val = kabsch_rmsd(cand_6, target_6)
+                    if rmsd_val < best_rmsd:
+                        best_rmsd = rmsd_val
+                        best_tpl = tpl_name
+
+                passes = bool(angles_ok and hole_ok and best_rmsd <= max_template_rmsd)
+                cand_key = (not passes, d_sh + d_ha + 0.5 * best_rmsd)
+                if best_pair_key is None or cand_key < best_pair_key:
+                    best_pair_key = cand_key
+                    best_pair_cand = {
+                        "passes": passes,
+                        "chain_id": chain,
+                        "ser_res_id": s_rid,
+                        "his_res_id": h_rid,
+                        "acid_res_id": a_rid,
+                        "acid_res_name": a_rname,
+                        "d_sh": d_sh,
+                        "d_ha": d_ha,
+                        "ang_cb": ang_cb_og_ne2,
+                        "ang_relay": ang_relay,
+                        "donor_cnt": donor_cnt,
+                        "ox_min_d": ox_min_d,
+                        "rmsd": best_rmsd,
+                        "best_tpl": best_tpl,
+                    }
+            if best_pair_cand is not None:
+                candidates.append(best_pair_cand)
 
     if not candidates:
         return TriadScoreResult(
