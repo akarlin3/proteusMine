@@ -140,8 +140,8 @@ def test_pm_05_mmcif_missing_bfac_comp_id_and_long_chains() -> None:
             "_atom_site.Cartn_y",
             "_atom_site.Cartn_z",
             "_atom_site.B_iso_or_equiv",
-            "ATOM CA SER AAA 1 0.0 0.0 0.0 ?",
-            "ATOM OG SER AAB 1 1.0 0.0 0.0 .",
+            "ATOM CA SER AAA A 1 0.0 0.0 0.0 ?",
+            "ATOM OG SER AAB B 1 1.0 0.0 0.0 .",
             "ATOM CA ALA ? B 2 2.0 0.0 0.0 80.0",
             "ATOM CA GLY . ? 3 3.0 0.0 0.0 0.70",
         ]
