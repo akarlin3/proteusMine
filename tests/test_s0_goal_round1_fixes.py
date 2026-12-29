@@ -123,3 +123,66 @@ def test_pm_04_insertion_codes_preserved_across_parsers_and_scoring() -> None:
     cleft = score_cleft_exposure(model_cif, ser_res_id=184, ser_ins_code="A")
     assert cleft.aromatic_clamp_count == 2
 
+
+def test_pm_05_mmcif_missing_bfac_comp_id_and_long_chains() -> None:
+    """Verify issue #6: ?/. B-factors default to 0.85, missing comp_id fails cleanly, chain fallback & long IDs work."""
+    cif_missing_b = "\n".join(
+        [
+            "data_missing_b",
+            "loop_",
+            "_atom_site.group_PDB",
+            "_atom_site.auth_atom_id",
+            "_atom_site.auth_comp_id",
+            "_atom_site.auth_asym_id",
+            "_atom_site.label_asym_id",
+            "_atom_site.auth_seq_id",
+            "_atom_site.Cartn_x",
+            "_atom_site.Cartn_y",
+            "_atom_site.Cartn_z",
+            "_atom_site.B_iso_or_equiv",
+            "ATOM CA SER AAA A 1 0.0 0.0 0.0 ?",
+            "ATOM OG SER AAB B 1 1.0 0.0 0.0 .",
+            "ATOM CA ALA ? B 2 2.0 0.0 0.0 80.0",
+            "ATOM CA GLY . ? 3 3.0 0.0 0.0 0.70",
+        ]
+    )
+    model = parse_mmcif_string(cif_missing_b, model_id="missing_b")
+    assert len(model.coords) == 4
+    assert list(model.chain_id) == ["AAA", "AAB", "B", "A"]
+    np.testing.assert_allclose(model.b_factor[:2], [0.0085, 0.0085])
+
+    cif_missing_b_only = "\n".join(
+        [
+            "data_missing_b_only",
+            "loop_",
+            "_atom_site.group_PDB",
+            "_atom_site.auth_atom_id",
+            "_atom_site.auth_comp_id",
+            "_atom_site.auth_asym_id",
+            "_atom_site.auth_seq_id",
+            "_atom_site.Cartn_x",
+            "_atom_site.Cartn_y",
+            "_atom_site.Cartn_z",
+            "_atom_site.B_iso_or_equiv",
+            "ATOM CA SER A 1 0.0 0.0 0.0 ?",
+        ]
+    )
+    model_def_b = parse_mmcif_string(cif_missing_b_only, model_id="def_b")
+    assert list(model_def_b.b_factor) == [0.85]
+
+    cif_no_comp = "\n".join(
+        [
+            "data_no_comp",
+            "loop_",
+            "_atom_site.group_PDB",
+            "_atom_site.auth_atom_id",
+            "_atom_site.auth_asym_id",
+            "_atom_site.auth_seq_id",
+            "_atom_site.Cartn_x",
+            "_atom_site.Cartn_y",
+            "_atom_site.Cartn_z",
+            "ATOM CA A 1 0.0 0.0 0.0",
+        ]
+    )
+    with pytest.raises(ValueError, match="No standard amino-acid"):
+        parse_mmcif_string(cif_no_comp, model_id="no_comp")

@@ -280,15 +280,24 @@ def parse_mmcif_string(cif_text: str, *, model_id: str = "mmcif_model") -> Struc
                     if "label_alt_id" in col_idx and tokens[col_idx["label_alt_id"]] not in (".", "?", "A", "1"):
                         continue
                     rname_key = "auth_comp_id" if "auth_comp_id" in col_idx else "label_comp_id"
-                    rname = tokens[col_idx[rname_key]].upper()
-                    if rname not in STANDARD_AA:
-                        continue
                     aname_key = "auth_atom_id" if "auth_atom_id" in col_idx else "label_atom_id"
                     chain_key = "auth_asym_id" if "auth_asym_id" in col_idx else "label_asym_id"
                     seq_key = "auth_seq_id" if "auth_seq_id" in col_idx else "label_seq_id"
                     try:
+                        rname = tokens[col_idx[rname_key]].upper()
+                        if rname not in STANDARD_AA:
+                            continue
                         aname = tokens[col_idx[aname_key]].upper()
-                        chain = tokens[col_idx[chain_key]] or "A"
+                        chain_raw = tokens[col_idx[chain_key]].strip()
+                        if chain_raw in ("", ".", "?"):
+                            alt_chain = (
+                                tokens[col_idx["label_asym_id"]].strip()
+                                if "label_asym_id" in col_idx
+                                else ""
+                            )
+                            chain = "A" if alt_chain in ("", ".", "?") else alt_chain
+                        else:
+                            chain = chain_raw
                         rid = int(tokens[col_idx[seq_key]])
                         icode_raw = (
                             tokens[col_idx["pdbx_PDB_ins_code"]].strip()
@@ -299,11 +308,11 @@ def parse_mmcif_string(cif_text: str, *, model_id: str = "mmcif_model") -> Struc
                         x = float(tokens[col_idx["Cartn_x"]])
                         y = float(tokens[col_idx["Cartn_y"]])
                         z = float(tokens[col_idx["Cartn_z"]])
-                        bf = (
-                            float(tokens[col_idx["B_iso_or_equiv"]])
-                            if "B_iso_or_equiv" in col_idx
-                            else 0.85
-                        )
+                        if "B_iso_or_equiv" in col_idx:
+                            bf_raw = tokens[col_idx["B_iso_or_equiv"]].strip()
+                            bf = 0.85 if bf_raw in ("", ".", "?") else float(bf_raw)
+                        else:
+                            bf = 0.85
                     except (KeyError, ValueError):
                         continue
                     if not (math.isfinite(x) and math.isfinite(y) and math.isfinite(z) and math.isfinite(bf)):
@@ -330,7 +339,7 @@ def parse_mmcif_string(cif_text: str, *, model_id: str = "mmcif_model") -> Struc
         model_id=model_id,
         atom_name=np.asarray(atom_names, dtype="<U4"),
         res_name=np.asarray(res_names, dtype="<U3"),
-        chain_id=np.asarray(chain_ids, dtype="<U2"),
+        chain_id=np.asarray(chain_ids, dtype=str),
         res_id=np.asarray(res_ids, dtype=np.int64),
         coords=np.asarray(coords, dtype=np.float64),
         b_factor=bf_arr,
