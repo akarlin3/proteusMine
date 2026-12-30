@@ -176,6 +176,8 @@ def parse_pdb_string(pdb_text: str, *, model_id: str = "pdb_model") -> Structure
         if rname not in STANDARD_AA:
             continue
         aname = line[12:16].strip().upper()
+        if not aname:
+            continue
         chain = (line[21].strip() if len(line) > 21 else "") or "A"
         icode = line[26].strip() if len(line) > 26 else ""
         try:
@@ -183,7 +185,7 @@ def parse_pdb_string(pdb_text: str, *, model_id: str = "pdb_model") -> Structure
             x = float(line[30:38].strip())
             y = float(line[38:46].strip())
             z = float(line[46:54].strip())
-            bf = float(line[60:66].strip()) if len(line) >= 66 and line[60:66].strip() else 0.85
+            bf = float(line[60:66].strip()) if len(line) > 60 and line[60:66].strip() else 0.85
         except ValueError:
             continue
         if not (math.isfinite(x) and math.isfinite(y) and math.isfinite(z) and math.isfinite(bf)):
@@ -352,7 +354,12 @@ def parse_structure_file(path: str | os.PathLike[str]) -> StructureModel:
     p = Path(path)
     text = p.read_text(encoding="utf-8")
     stem = p.stem
-    if p.suffix.lower() in (".cif", ".mmcif") or "_atom_site." in text:
+    suffix = p.suffix.lower()
+    if suffix in (".cif", ".mmcif"):
+        return parse_mmcif_string(text, model_id=stem)
+    if suffix in (".pdb", ".ent"):
+        return parse_pdb_string(text, model_id=stem)
+    if "_atom_site." in text:
         return parse_mmcif_string(text, model_id=stem)
     return parse_pdb_string(text, model_id=stem)
 

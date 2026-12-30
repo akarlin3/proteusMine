@@ -1,6 +1,8 @@
 """Regression tests for Round 1 S0/P0 audit fixes in proteusMine."""
 from __future__ import annotations
 
+from pathlib import Path
+
 import numpy as np
 import pytest
 
@@ -186,3 +188,30 @@ def test_pm_05_mmcif_missing_bfac_comp_id_and_long_chains() -> None:
     )
     with pytest.raises(ValueError, match="No standard amino-acid"):
         parse_mmcif_string(cif_no_comp, model_id="no_comp")
+
+
+def test_pm_06_pdb_parser_trimmed_bfac_blank_atom_and_routing(tmp_path: Path) -> None:
+    """Verify issue #7: 61-65 char B-factors, blank atom name skip, and .pdb suffix routing."""
+    from proteus_mine.geometry import parse_structure_file
+
+    trimmed_line = "ATOM      1  CA  SER A   1       1.000   2.000   3.000  1.00 92.3"
+    assert len(trimmed_line) == 65
+    blank_atom = "ATOM      2      SER A   2       4.000   5.000   6.000  1.00 88.00           C"
+    pdb_text = "\n".join(
+        [
+            "REMARK   1 converted from mmCIF _atom_site. loop",
+            trimmed_line,
+            blank_atom,
+        ]
+    )
+    model = parse_pdb_string(pdb_text, model_id="trimmed")
+    assert len(model.coords) == 1
+    assert str(model.atom_name[0]) == "CA"
+    assert model.b_factor[0] == pytest.approx(0.923, abs=1e-6)
+
+    pdb_path = tmp_path / "converted.pdb"
+    pdb_path.write_text(pdb_text, encoding="utf-8")
+    routed = parse_structure_file(pdb_path)
+    assert len(routed.coords) == 1
+    assert routed.b_factor[0] == pytest.approx(0.923, abs=1e-6)
+
